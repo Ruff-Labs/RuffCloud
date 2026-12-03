@@ -6,6 +6,8 @@ import {
   ArrowDownIcon,
   ArrowUpDownIcon,
   ArrowUpIcon,
+  DatabaseZapIcon,
+  FlaskConicalIcon,
   FunnelIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -13,6 +15,7 @@ import {
   RadioIcon,
   RefreshCwIcon,
   TableIcon,
+  TrophyIcon,
   XIcon,
 } from "lucide-react"
 
@@ -22,26 +25,54 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { groupRaces, laneSeconds, laneView, timeAgo, type LaneResult, type Race, type RaceResultRow } from "@/lib/races"
+import { DEMO_RACE_EVERY_MS, demoHistory, demoRace } from "@/lib/demo"
 
 type View = "table" | "board"
 const VIEW_KEY = "ruff-results-view"
+const DEMO_KEY = "ruff-demo-mode"
 const AUTO_REFRESH_MS = 3000
 
-export function RaceResults({ rows }: { rows: RaceResultRow[] }) {
+export function RaceResults({ rows, error }: { rows: RaceResultRow[]; error: string | null }) {
   const router = useRouter()
   const [refreshing, startRefresh] = React.useTransition()
   const [view, setView] = React.useState<View>("table")
   const [auto, setAuto] = React.useState(false)
+  const [demo, setDemo] = React.useState(false)
+  const [demoRows, setDemoRows] = React.useState<RaceResultRow[]>([])
 
-  const races = React.useMemo(() => groupRaces(rows), [rows])
+  const races = React.useMemo(() => groupRaces(demo ? demoRows : rows), [demo, demoRows, rows])
 
-  // Remember the chosen view so a display screen comes back in big mode after a reload.
+  // Remember the chosen view (and demo mode) so a display screen comes back the same after a reload.
   React.useEffect(() => {
     try {
       const saved = localStorage.getItem(VIEW_KEY)
       if (saved === "board" || saved === "table") setView(saved)
+      if (localStorage.getItem(DEMO_KEY) === "on") {
+        setDemoRows(demoHistory())
+        setDemo(true)
+      }
     } catch {}
   }, [])
+
+  // Demo mode: made-up races in this browser only (never the database), a new one every 10 s.
+  React.useEffect(() => {
+    if (!demo) return
+    const id = setInterval(() => {
+      setDemoRows((prev) => {
+        const race = prev.reduce((max, r) => Math.max(max, r.race), 0) + 1
+        return [...prev, ...demoRace(race)].slice(-200)
+      })
+    }, DEMO_RACE_EVERY_MS)
+    return () => clearInterval(id)
+  }, [demo])
+
+  function chooseDemo(on: boolean) {
+    if (on) setDemoRows(demoHistory())
+    setDemo(on)
+    try {
+      localStorage.setItem(DEMO_KEY, on ? "on" : "off")
+    } catch {}
+  }
 
   function chooseView(next: View) {
     setView(next)
@@ -90,27 +121,52 @@ export function RaceResults({ rows }: { rows: RaceResultRow[] }) {
           className={cn("h-10 gap-2 px-4", auto && "border-success/50 text-success hover:text-success")}
           onClick={() => setAuto((a) => !a)}
           aria-pressed={auto}
+          disabled={demo}
         >
-          <RadioIcon className={cn(auto && "animate-pulse")} />
+          <RadioIcon className={cn(auto && !demo && "animate-pulse")} />
           {auto ? "Auto-refresh on" : "Auto-refresh off"}
         </Button>
         <Button
           variant="outline"
           className="h-10 gap-2 px-4"
-          disabled={refreshing}
+          disabled={refreshing || demo}
           onClick={() => startRefresh(() => router.refresh())}
         >
           <RefreshCwIcon className={cn(refreshing && "animate-spin")} />
           Refresh
+        </Button>
+        <Button
+          variant="outline"
+          className={cn("h-10 gap-2 px-4", demo && "border-warning/60 bg-warning/15 text-warning hover:text-warning")}
+          onClick={() => chooseDemo(!demo)}
+          aria-pressed={demo}
+          title="Show made-up races in this browser, for when the board can't connect. Nothing is saved."
+        >
+          <FlaskConicalIcon />
+          {demo ? "Demo mode on" : "Demo mode"}
         </Button>
         <div className="ml-auto">
           <ThemeToggle />
         </div>
       </div>
 
-      {races.length > 0 ? (
+      {demo && <DemoBanner />}
+
+      {!demo && error ? (
+        <div className="surface-card flex flex-col items-center gap-4 p-8 text-center">
+          <DatabaseZapIcon className="size-8 text-danger" />
+          <div>
+            <p className="font-semibold">Can&apos;t load races from the database</p>
+            <p className="mt-1 text-sm break-words text-muted-foreground">{error}</p>
+          </div>
+          <Button variant="outline" className="gap-2" onClick={() => chooseDemo(true)}>
+            <FlaskConicalIcon />
+            Switch to demo mode
+          </Button>
+        </div>
+      ) : races.length > 0 ? (
         view === "board" ? (
-          <LiveBoard race={races[0]} recent={races.slice(1, 7)} />
+          <LiveBoard race={races[0]} recent={races.slice(1, 7)} demo={demo} />
         ) : (
           <>
             <LatestRace race={races[0]} />
@@ -119,10 +175,39 @@ export function RaceResults({ rows }: { rows: RaceResultRow[] }) {
         )
       ) : (
         <div className="surface-card p-8 text-center text-sm text-muted-foreground">
-          No races uploaded yet.
+          No races yet. Waiting for the board…
         </div>
       )}
     </div>
+  )
+}
+
+function DemoBanner({ large }: { large?: boolean }) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex items-center gap-2 rounded-lg border-2 border-dashed border-warning/60 bg-warning/15 px-4 py-2 font-semibold text-warning",
+        large ? "text-base md:text-xl" : "text-sm"
+      )}
+    >
+      <FlaskConicalIcon className="size-[1.2em] shrink-0" />
+      DEMO: not real results. These races are made up in this browser and never saved.
+    </div>
+  )
+}
+
+function WinnerBadge({ large }: { large?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-success uppercase ring-1 ring-success/30",
+        large && "px-3 py-1 text-sm md:text-base"
+      )}
+    >
+      <TrophyIcon className="size-[1.1em]" />
+      Winner
+    </span>
   )
 }
 
@@ -133,7 +218,7 @@ const laneTone: Record<Lane, { text: string; box: string; bar: string }> = {
   right: { text: "text-lane-right", box: "border-lane-right/40 bg-lane-right/10", bar: "bg-lane-right" },
 }
 
-function LiveBoard({ race, recent }: { race: Race; recent: Race[] }) {
+function LiveBoard({ race, recent, demo }: { race: Race; recent: Race[]; demo: boolean }) {
   const ref = React.useRef<HTMLElement>(null)
   const [full, setFull] = React.useState(false)
 
@@ -156,14 +241,14 @@ function LiveBoard({ race, recent }: { race: Race; recent: Race[] }) {
         full && "h-screen justify-center overflow-auto rounded-none border-0 md:p-12"
       )}
     >
+      {demo && full && <DemoBanner large />}
       <div className="flex flex-wrap items-center gap-3">
-        <StatusChip status={race.status} large />
         <h2 className="text-2xl font-bold tracking-tight md:text-4xl">
           Race {race.race}
           <span className="text-muted-foreground"> · Heat {race.heat}</span>
         </h2>
         <span className="text-sm text-muted-foreground md:text-base" suppressHydrationWarning>
-          Rev {race.revision} · {timeAgo(race.modified_at)}
+          {race.board_id} · {timeAgo(race.modified_at)}
         </span>
         <Button variant="outline" className="ml-auto h-10 gap-2 px-4" onClick={toggleFull}>
           {full ? <MinimizeIcon /> : <MaximizeIcon />}
@@ -208,7 +293,10 @@ function BoardLane({ label, side, lane }: { label: string; side: Lane; lane: Lan
   return (
     <div className={cn("relative min-w-0 overflow-hidden rounded-xl border-2 p-5 md:p-8", tone.box)}>
       <span className={cn("absolute inset-x-0 top-0 h-1.5", tone.bar)} />
-      <p className={cn("text-sm font-bold tracking-[0.2em] uppercase md:text-base", tone.text)}>{label}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className={cn("text-sm font-bold tracking-[0.2em] uppercase md:text-base", tone.text)}>{label}</p>
+        {view.winner && <WinnerBadge large />}
+      </div>
       <p className="mt-3 text-[clamp(3.5rem,11vw,10rem)] leading-none font-bold tracking-tight tabular-nums">
         <TotalText view={view} />
         {view.total.kind !== "code" && (
@@ -237,7 +325,7 @@ function LatestRace({ race }: { race: Race }) {
         <LaneTotal label="Right total" side="right" lane={race.right} />
       </div>
       <p className="mt-3 text-sm font-medium text-primary">
-        Race {race.race} · Heat {race.heat} · Rev {race.revision} · {race.status}
+        Race {race.race} · Heat {race.heat} · {race.board_id}
       </p>
     </section>
   )
@@ -247,7 +335,10 @@ function LaneTotal({ label, side, lane }: { label: string; side: Lane; lane: Lan
   const view = laneView(lane)
   return (
     <div className="min-w-0">
-      <p className={cn("section-label", laneTone[side].text)}>{label}</p>
+      <p className={cn("section-label flex items-center gap-2", laneTone[side].text)}>
+        {label}
+        {view.winner && <WinnerBadge />}
+      </p>
       <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums md:text-5xl">
         <TotalText view={view} />
         {view.total.kind !== "code" && (
@@ -280,20 +371,20 @@ type Column = {
 const isoTime = (iso: string | null) => (iso ? new Date(iso).getTime() : null)
 
 const columns: Column[] = [
-  { id: "status", label: "Status", sort: (r) => r.status, filter: { kind: "values", value: (r) => r.status } },
+  { id: "board", label: "Board", sort: (r) => r.board_id, filter: { kind: "values", value: (r) => r.board_id } },
   { id: "race", label: "Race", sort: (r) => r.race, filter: { kind: "range", value: (r) => r.race, input: "number", step: "1" } },
   { id: "heat", label: "Heat", sort: (r) => r.heat, filter: { kind: "values", value: (r) => String(r.heat) } },
   {
     id: "left",
     label: "Left lane",
     sort: (r) => laneSeconds(r.left),
-    filter: { kind: "range", value: (r) => laneSeconds(r.left), input: "number", unit: "s", step: "0.001", note: "FS, DNF and blank times are hidden while a range is set." },
+    filter: { kind: "range", value: (r) => laneSeconds(r.left), input: "number", unit: "s", step: "0.001", note: "DNF and blank times are hidden while a range is set." },
   },
   {
     id: "right",
     label: "Right lane",
     sort: (r) => laneSeconds(r.right),
-    filter: { kind: "range", value: (r) => laneSeconds(r.right), input: "number", unit: "s", step: "0.001", note: "FS, DNF and blank times are hidden while a range is set." },
+    filter: { kind: "range", value: (r) => laneSeconds(r.right), input: "number", unit: "s", step: "0.001", note: "DNF and blank times are hidden while a range is set." },
   },
   { id: "updated", label: "Updated", sort: (r) => isoTime(r.modified_at), filter: { kind: "range", value: (r) => isoTime(r.modified_at), input: "datetime-local" } },
 ]
@@ -408,12 +499,9 @@ function RaceTable({ races }: { races: Race[] }) {
                 key={race.key}
                 className="border-b border-border align-top transition-colors last:border-0 hover:bg-surface-hover/50"
               >
-                <td className="px-5 py-4">
-                  <StatusChip status={race.status} />
-                </td>
+                <td className="px-5 py-4 font-medium whitespace-nowrap">{race.board_id}</td>
                 <td className="px-5 py-4 whitespace-nowrap">
                   <div className="font-semibold tabular-nums">#{race.race}</div>
-                  <div className="text-xs text-muted-foreground">Rev {race.revision}</div>
                 </td>
                 <td className="px-5 py-4 font-semibold tabular-nums">{race.heat}</td>
                 <td className="min-w-56 px-5 py-4">
@@ -436,8 +524,8 @@ function RaceTable({ races }: { races: Race[] }) {
         {visible.map((race) => (
           <li key={race.key} className="flex flex-col gap-4 px-4 py-4">
             <div className="flex items-center gap-3">
-              <StatusChip status={race.status} />
               <span className="font-semibold tabular-nums">Race {race.race}</span>
+              <span className="text-xs text-muted-foreground">{race.board_id}</span>
               <span className="ml-auto text-right text-xs text-muted-foreground" suppressHydrationWarning>
                 Heat {race.heat}
                 <br />
@@ -601,9 +689,12 @@ function LaneCell({ lane }: { lane: LaneResult | null }) {
   const view = laneView(lane)
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-base font-bold tabular-nums">
-        <TotalText view={view} />
-        {view.total.kind !== "code" && "s"}
+      <p className="flex items-center gap-2 text-base font-bold tabular-nums">
+        <span>
+          <TotalText view={view} />
+          {view.total.kind === "time" && "s"}
+        </span>
+        {view.winner && <WinnerBadge />}
       </p>
       <p className="font-mono text-sm text-muted-foreground">
         Start: <StartText view={view} />
@@ -638,21 +729,4 @@ function TotalText({ view }: { view: ReturnType<typeof laneView> }) {
 function StartText({ view }: { view: ReturnType<typeof laneView> }) {
   if (!view.start) return <>—</>
   return <span className={cn(view.start.early && "text-danger")}>{view.start.value}s</span>
-}
-
-function StatusChip({ status, large }: { status: Race["status"]; large?: boolean }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide",
-        large && "px-4 py-1.5 text-sm",
-        status === "live"
-          ? "bg-success/15 text-success ring-1 ring-success/30"
-          : "bg-surface-hover text-foreground"
-      )}
-    >
-      {status === "live" && <span className={cn("animate-pulse rounded-full bg-success", large ? "size-2" : "size-1.5")} />}
-      {status}
-    </span>
-  )
 }

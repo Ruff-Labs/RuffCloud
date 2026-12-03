@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "fake-race": "node --env-file=.env.local scripts/fake-race.mjs"
   },
   "dependencies": {
     "@tremor/react": "^3.18.7",
